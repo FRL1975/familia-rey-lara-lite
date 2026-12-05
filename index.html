@@ -197,7 +197,7 @@ main{position:relative;flex:1;min-height:0;overflow:hidden}
 #pie{position:absolute;right:10px;bottom:8px;z-index:1;font-size:12px;color:var(--tinta2);pointer-events:none;background:var(--fondo);padding:1px 6px;border-radius:4px}
 
 /* ---------- buscador y consultas ---------- */
-#panel-busq{position:absolute;top:12px;left:12px;bottom:12px;width:min(430px,calc(100% - 24px));z-index:4;background:var(--panel);border:1px solid var(--raya);border-radius:12px;box-shadow:var(--sombra);display:flex;flex-direction:column;overflow:hidden}
+#panel-busq{position:absolute;top:12px;right:12px;bottom:12px;width:min(430px,calc(100% - 24px));z-index:4;background:var(--panel);border:1px solid var(--raya);border-radius:12px;box-shadow:var(--sombra);display:flex;flex-direction:column;overflow:hidden}
 #panel-busq>header{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 14px 12px 20px;border-bottom:1px solid var(--raya)}
 #panel-busq h2{font:400 1.15rem/1.2 var(--serif);margin:0}
 #pb-cerrar{flex:none;width:32px;height:32px;border-radius:50%;border:1px solid var(--raya);background:var(--panel);display:grid;place-items:center}
@@ -245,7 +245,7 @@ mark.var{background:none;border-bottom:2px dotted var(--ab6);color:inherit}
 .pb-err{color:#A32D2D;font-size:13px;margin:4px 0}
 
 /* ---------- ficha ---------- */
-#ficha{position:absolute;top:12px;right:12px;bottom:12px;width:min(460px,calc(100% - 24px));z-index:4;background:var(--panel);border:1px solid var(--raya);border-radius:12px;box-shadow:var(--sombra);display:flex;flex-direction:column;overflow:hidden}
+#ficha{position:absolute;top:12px;left:12px;bottom:12px;width:min(460px,calc(100% - 24px));z-index:4;background:var(--panel);border:1px solid var(--raya);border-radius:12px;box-shadow:var(--sombra);display:flex;flex-direction:column;overflow:hidden}
 .cabeza{flex:none;display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:18px 16px 14px 22px;border-bottom:1px solid var(--raya)}
 .cuerpo{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:14px 22px 26px}
 #cerrar{flex:none;width:34px;height:34px;border-radius:50%;border:1px solid var(--raya);background:var(--panel);display:grid;place-items:center}
@@ -425,6 +425,7 @@ body.modo-persona .controles>:not(#btn-modo):not(#btn-ley){display:none}
   body.modo-persona .controles button{height:30px;font-size:12.5px}
 }
 @media (prefers-reduced-motion: reduce){ #mundo.suave,.pista,.pista::after{transition:none} }
+
 </style>
 </head>
 <body>
@@ -519,6 +520,134 @@ const AJUSTES = {
 // ==================================================================================================================
 // Mismas medidas que generar_arbol.py: caja, separación y altura de fila
 const BW = 190, BH = 74, GAP = 18, ROW = 128;
+// ===== PLEGADO AUTOMÁTICO (prototipo 2, 05/12/2026) =====
+// Un solo tamaño de caja. Lo que no cabe a tamaño legible se pliega en su botón «+n»; la colocación no cambia.
+const K_LEG = 0.62, PASO = 1.35;
+const auto = { ret: new Set(), kPrev: 1, desc: 0, off: false, kE: 1, foco: [], manual: new Map(), t: 0, animar: false, antes: null, dtf: null };
+function raicesAuto() {
+  if (esMovil.matches) return null;                    // el móvil sigue como estaba
+  if (estado.raiz) { const p = P.get(estado.raiz); return p && p.sosa ? [p.sosa] : (deCasa(p) ? [1] : null); }
+  return estado.vista === 'todo' ? [2, 3] : null;
+}
+const conPadres = n => BYSOSA.has(2 * n) || BYSOSA.has(2 * n + 1);
+function anchoEst(roots, cerr) {
+  const w = n => {
+    if (!BYSOSA.has(n)) return BW;
+    if (!conPadres(n) || cerr.has(n)) { const r = BYSOSA.get(n).remite; return r && r.ids && r.ids.length === 2 ? 2 * BW + GAP : BW; }
+    return Math.max(BW, w(2 * n) + GAP + w(2 * n + 1));
+  };
+  return roots.reduce((t, r) => t + w(r), 0) + GAP * (roots.length - 1);
+}
+// ramas que quedan plegadas para que el árbol quepa en 'ancho': se abre de lo más cercano a lo más lejano,
+// y la rama que no cabe se salta sin dejar de probar las demás
+function cerradasPara(roots, ancho, nGen) {
+  // filas completas: una generación se abre entera, en todas las ramas a la vez, o no se abre.
+  // Con nGen se abren exactamente esas generaciones; sin él, las que caben en 'ancho'.
+  const cerr = new Set(); let fila = [...roots], filas = 0;
+  for (const n of BYSOSA.keys()) if (conPadres(n)) cerr.add(n);
+  while (fila.length && (nGen == null || filas < nGen)) {
+    const abre = fila.filter(conPadres); if (!abre.length) break;
+    abre.forEach(n => cerr.delete(n));
+    if (nGen == null && anchoEst(roots, cerr) > ancho) { abre.forEach(n => cerr.add(n)); break; }
+    filas++; fila = abre.flatMap(n => [2 * n, 2 * n + 1]).filter(n => BYSOSA.has(n));
+  }
+  cerr.filas = filas; return cerr;
+}
+function plegadoAuto() {
+  const roots = raicesAuto(); if (!roots || auto.off || enMovil()) return null;
+  const cerr = cerradasPara(roots, (area().w - 40) / K_LEG, auto.nGen); auto.filas = cerr.filas;
+  for (const lote of auto.foco) for (const n of lote) cerr.delete(n);
+  for (const n of auto.ret) cerr.delete(n);
+  for (const [n, c] of auto.manual) { if (c) cerr.add(n); else cerr.delete(n); }
+  const s = new Set([...estado.plegados].filter(c => c[0] !== 'a'));
+  for (const n of cerr) s.add('a' + n);
+  return s;
+}
+// sin huecos en blanco: si el árbol cabe, se centra (la persona elegida, abajo); si no cabe, no deja margen vacío en un lado
+function cenir(L) {
+  if (!L || enMovil()) return { x: 0, y: 0 };
+  const a = area(), m = 24, k = tf.k, x0 = tf.x, y0 = tf.y;
+  const w = (L.maxx - L.minx) * k, h = (L.maxy - L.miny) * k;
+  if (w <= a.w - 2 * m) tf.x = a.x + (a.w - w) / 2 - L.minx * k;
+  else tf.x = Math.min(a.x + m - L.minx * k, Math.max(a.x + a.w - m - L.maxx * k, tf.x));
+  if (h <= a.h - 2 * m) tf.y = estado.raiz ? a.y + a.h - m - L.maxy * k : a.y + (a.h - h) / 2 - L.miny * k;
+  else tf.y = Math.min(a.y + m - L.miny * k, Math.max(a.y + a.h - m - L.maxy * k, tf.y));
+  return { x: tf.x - x0, y: tf.y - y0 };
+}
+// tope al alejar: la escala a la que el árbol entero, con todo desplegado, llena la pantalla. Más lejos solo habría blanco.
+let kMinCache = { c: '', k: 0.05 };
+function kMinimo() {
+  const a = area(), c = [estado.raiz, estado.vista, estado.ocultar, Math.round(a.w), Math.round(a.h)].join('|');
+  if (kMinCache.c === c) return kMinCache.k;
+  const pl = estado.plegados, d = auto.desc;
+  estado.plegados = new Set([...pl].filter(x => x[0] !== 'a')); auto.desc = 99;
+  const L = componer(); estado.plegados = pl; auto.desc = d;
+  const k = Math.min(1.2, (a.w - 48) / (L.maxx - L.minx), (a.h - 48) / (L.maxy - L.miny));
+  kMinCache = { c, k }; return k;
+}
+// tope real al alejar: siempre queda al menos un paso por debajo de la escala de entrada
+function kSuelo() { return Math.min(kMinimo(), auto.kE / PASO);
+}
+// cambio de vista con movimiento continuo: una caja presente antes y después hace de ancla y se desliza a su sitio
+function fotoPant() { return { k: tf.k, top: lienzo.getBoundingClientRect().top, pos: new Map((ultimo ? ultimo.cajas : []).filter(c => c.id).map(c => [c.id, [tf.x + c.cx * tf.k, tf.y + c.y * tf.k]])) }; }
+function deslizar(f0, pref) {
+  if (!f0 || enMovil() || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const id = [pref, BYSOSA.get(1).id].find(i => i && f0.pos.has(i) && ultimo.cajas.some(c => c.id === i)); if (!id) return;
+  const c1 = ultimo.cajas.find(c => c.id === id), p0 = f0.pos.get(id), fin = { ...tf }, dy = lienzo.getBoundingClientRect().top - f0.top;
+  tf = { k: f0.k, x: p0[0] - c1.cx * f0.k, y: p0[1] - dy - c1.y * f0.k }; aplicar(false);
+  const otros = [...mundo.children].filter(e => !(e.classList.contains('mv') && [...e.querySelectorAll('[data-id]')].some(x => f0.pos.has(x.dataset.id))) && !e.classList.contains('banda'));
+  otros.forEach(e => { e.style.opacity = 0; });
+  mundo.getBoundingClientRect();
+  requestAnimationFrame(() => {
+    mundo.style.transition = 'transform .5s cubic-bezier(.3,.1,.2,1)'; tf = fin; aplicar(false);
+    otros.forEach(e => { e.style.transition = 'opacity .35s ease .22s'; e.style.opacity = ''; });
+    setTimeout(() => { mundo.style.transition = ''; }, 560);
+  });
+}
+const igualSet = (a, b) => a.size === b.size && [...a].every(x => b.has(x));
+const claveCaja = c => (c.id || 'h') + '|' + (c.sosa || '') + '|' + (c.id ? '' : c.cx + ',' + c.y);
+// aplica el plegado que toca; la caja más cercana al punto (px, py) no se mueve y el cambio se anima
+function reajustar(px, py, forzar) {
+  if (!ultimo) return;
+  let s = plegadoAuto(); if (!s && forzar) s = estado.plegados; if (!s || (!forzar && igualSet(s, estado.plegados))) return;
+  const wx = (px - tf.x) / tf.k, wy = (py - tf.y) / tf.k;
+  let a = null, dmin = 1e18;
+  for (const c of ultimo.cajas) if (c.id) { const d = (c.cx - wx) ** 2 + (c.y + BH / 2 - wy) ** 2; if (d < dmin) { dmin = d; a = c; } }
+  auto.antes = new Map(ultimo.cajas.map(c => [claveCaja(c), c]));
+  estado.plegados = s; auto.animar = true; auto.dtf = { x: 0, y: 0 };
+  const L = componer(), b = a && L.cajas.find(c => c.id === a.id && c.sosa === a.sosa);
+  if (b) { auto.dtf = { x: (a.cx - b.cx), y: (a.y - b.y) }; tf.x += auto.dtf.x * tf.k; tf.y += auto.dtf.y * tf.k; }
+  { const d = cenir(L); auto.dtf.x += d.x / tf.k; auto.dtf.y += d.y / tf.k; }
+  pintar(); aplicar(false);
+}
+// al acercar se abren las ramas plegadas que están a la vista; al alejar se vuelven a cerrar en orden inverso
+function trasZoom(px, py) {
+  if (!ultimo || auto.off || !raicesAuto()) return;
+  const niv = Math.max(0, Math.floor(Math.log(tf.k / auto.kE) / Math.log(PASO) + 0.15));
+  const a = area();
+  // al acercar no se pliega lo que se está mirando: las ramas con cajas a la vista se quedan abiertas
+  if (tf.k > auto.kPrev) for (const c of ultimo.cajas) {
+    if (typeof c.sosa !== 'number') continue;
+    const x = tf.x + c.cx * tf.k, y = tf.y + (c.y + BH / 2) * tf.k;
+    if (x > a.x && x < a.x + a.w && y > a.y && y < a.y + a.h) for (let n = c.sosa >> 1; n >= 1; n >>= 1) auto.ret.add(n);
+  }
+  auto.kPrev = tf.k;
+  while (auto.foco.length < niv) {
+    const lote = [];
+    for (const b of ultimo.botones) {
+      if (b.abierto || b.clave[0] !== 'a') continue;
+      const x = tf.x + b.cx * tf.k, y = tf.y + b.y * tf.k;
+      if (x > a.x && x < a.x + a.w && y > a.y - 40 && y < a.y + a.h + 40) lote.push(+b.clave.slice(1));
+    }
+    auto.foco.push(lote); if (lote.length) { reajustar(px, py); }
+  }
+  while (auto.foco.length > niv) auto.foco.pop();
+  // al alejar, además de más antepasados, van saliendo por abajo los descendientes hasta el titular
+  // alejar es dar un paso atrás: una generación más (y un descendiente más) y el árbol vuelve a llenar la pantalla
+  if (tf.k < auto.kE * 0.88) return pasoAtras(px, py);
+  if (tf.k < auto.kE && auto.rep) { tf = { ...auto.rep }; return aplicar(true); }
+  reajustar(px, py);
+}
 // Un siglo en romanos («s. XVIII») no abre nota nueva: se une a la anterior
 const ROMANO = /^(?=[IVXLCDM]{2,}(?![A-Za-zÁÉÍÓÚÑáéíóúñ0-9]))M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?![A-Za-zÁÉÍÓÚÑáéíóúñ0-9])/;
 for (const p of DATA.personas) {
@@ -663,7 +792,25 @@ function componer() {
   if (estado.raiz) {
     // doble clic: solo la ascendencia de la persona elegida, con ella abajo
     const p = P.get(estado.raiz);
-    if (p.sosa) { ascendencia(L, p.sosa, null, true); L.g0 = gen(p.sosa); }
+    if (!p.sosa && deCasa(p)) {                         // un hermano del titular: sus mismos antepasados, con él abajo
+      ascendencia(L, 1, null, true); L.g0 = 0;
+      const yo = BYSOSA.get(1), c = L.cajas.find(x => x.id === yo.id); if (c) { c.id = p.id; c.sosa = null; }
+      return L;
+    }
+    if (p.sosa) {
+      const c = ascendencia(L, p.sosa, null, true); L.g0 = gen(p.sosa);
+      // línea que baja hasta el titular: en cada escalón, el padre a la izquierda y la madre a la derecha,
+      // con el hijo debajo, para que se vea si se desciende por padre o por madre
+      let y = 0, cx = c;
+      for (let n = p.sosa, i = 0; n > 1 && i < auto.desc; n >>= 1, i++) {
+        const hijo = BYSOSA.get(n >> 1); if (!hijo) break;
+        const esPadre = n % 2 === 0, co = cx + (esPadre ? 1 : -1) * (BW + GAP), q = BYSOSA.get(n ^ 1);
+        if (q) L.persona(q, co, y, n ^ 1); else L.hueco(co, y);
+        const cf = Math.min(cx, co), cm = Math.max(cx, co), ch = (cf + cm) / 2, yb = y + BH + 16;
+        L.linea(`M${cf} ${y + BH} V${yb} M${cm} ${y + BH} V${yb} M${cf} ${yb} H${cm} M${ch} ${yb} V${y + ROW}`);
+        y += ROW; cx = ch; L.persona(hijo, cx, y, n >> 1);
+      }
+    }
     else { const c = CRI.get(p.id); drawC(L, p.id, 0, 0, c.nivel); L.g0 = gen(c.n) + c.nivel; }
     return L;
   }
@@ -735,6 +882,7 @@ function rotuloFila(g) {
   if (r) {
     const cri = !r.sosa, gr = cri ? gen(CRI.get(r.id).n) + CRI.get(r.id).nivel : gen(r.sosa), d = g - gr;
     if (d === 0) return [grado(g, r.sexo === 'V' ? 'm' : 'f'), cri ? 'de crianza · persona elegida' : 'persona elegida'];
+    if (d < 0) return [g >= 1 ? grado(g, 'p') : 'Tu generación', 'su ' + (['hijo', 'nieto', 'bisnieto', 'tataranieto'][-d - 1] || 'descendiente') + ', camino hasta ti'];
     return [grado(g, 'p'), (cri ? 'de crianza · ' : '') + 'sus ' + grado(d, 'p').toLowerCase()];
   }
   if (g >= 1) return [grado(g, 'p'), ''];
@@ -784,7 +932,12 @@ function svgBoton(b) {
   const dy = arriba ? -19 : 0;
   return `<g class="plegar cerrado" data-plegar="${b.clave}" tabindex="0" role="button" aria-expanded="false" aria-label="Desplegar ${que} de ${quien}" transform="translate(${b.cx} ${b.y + dy})">` +
     (arriba ? '<path class="linea" d="M0 11V19"/>' : '') +
-    `<rect class="toque" x="-28" y="-18" width="56" height="36"/><rect class="disco" x="-22" y="-11" width="44" height="22" rx="11"/><text x="0" y="0" text-anchor="middle" dominant-baseline="central">+${b.n}</text></g>`;
+    (() => {
+      let t = '+' + b.n;
+      if (arriba) { const n0 = +b.clave.slice(1), g0 = gen(n0); let gm = g0; for (const x of BYSOSA.keys()) { const d = gen(x) - g0; if (d > 0 && (x >> d) === n0) gm = Math.max(gm, gen(x)); } if (gm > g0 + 1) t += ' · hasta ' + grado(gm, 'p').toLowerCase(); }
+      const w = Math.max(44, Math.min(BW - 6, t.length * 6.3 + 20));
+      return `<rect class="toque" x="${-w / 2 - 6}" y="-18" width="${w + 12}" height="36"/><rect class="disco" x="${-w / 2}" y="-11" width="${w}" height="22" rx="11"/><text x="0" y="0" text-anchor="middle" dominant-baseline="central">${esc(t)}</text></g>`;
+    })();
 }
 // de lejos: el apellido de cada una de las ocho ramas, encima de su parte del árbol
 function rotulosRama(L) {
@@ -808,9 +961,30 @@ function pintar() {
   for (const f of filas) h.push(`<rect class="banda b${((f.g % 2) + 2) % 2}" x="${L.minx - 40000}" y="${f.y0}" width="${w}" height="${f.y1 - f.y0}"/>`);
   for (const l of L.lineas) h.push(`<path class="linea${l.cls ? ' ' + l.cls : ''}${l.ab ? ' ab' + l.ab : ''}" d="${l.d}"${l.dx ? ` transform="translate(${l.dx} 0)"` : ''}/>` + (l.rot ? `<text class="rot-l" x="${l.rot.x + l.dx}" y="${l.rot.y}">${esc(l.rot.t)}</text>` : ''));
   h.push(rotulosRama(L));
-  for (const c of L.cajas) h.push(svgCaja(c));
+  for (const c of L.cajas) h.push(`<g class="mv" data-k="${esc(claveCaja(c))}">` + svgCaja(c) + '</g>');
   for (const b of L.botones) h.push(svgBoton(b));
   mundo.innerHTML = h.join('');
+  if (auto.animar && auto.antes && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const ahora = new Map(L.cajas.map(c => [claveCaja(c), c])), mov = [], porSosa = new Map();
+    for (const c of auto.antes.values()) if (typeof c.sosa === 'number') porSosa.set(c.sosa, c);
+    mundo.querySelectorAll('g.mv').forEach(g => {
+      const n = ahora.get(g.dataset.k), v = auto.antes.get(g.dataset.k);
+      if (v && n) { const dx = v.cx - n.cx - auto.dtf.x, dy = v.y - n.y - auto.dtf.y; if (dx || dy) { g.style.transform = `translate(${dx}px,${dy}px)`; mov.push(g); } }
+      else {
+        // caja nueva: nace de su hijo (antepasados), de su pareja o de su padre (descendientes) y se desliza a su sitio
+        const o = n && typeof n.sosa === 'number' && (porSosa.get(n.sosa >> 1) || porSosa.get(n.sosa ^ 1) || porSosa.get(2 * n.sosa) || porSosa.get(2 * n.sosa + 1));
+        if (o) g.style.transform = `translate(${o.cx - n.cx - auto.dtf.x}px,${o.y - n.y - auto.dtf.y}px)`;
+        g.style.opacity = 0; mov.push(g);
+      }
+    });
+    const resto = [...mundo.querySelectorAll('path.linea, g.plegar, text.rot-l')]; resto.forEach(e => { e.style.opacity = 0; });
+    mundo.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      mov.forEach(g => { g.style.transition = 'transform .42s cubic-bezier(.3,.1,.2,1), opacity .42s ease'; g.style.transform = ''; g.style.opacity = ''; });
+      resto.forEach(e => { e.style.transition = 'opacity .25s ease .3s'; e.style.opacity = ''; });
+    });
+  }
+  auto.animar = false; auto.antes = null;
   franja.innerHTML = filas.map(f => { const [a, b] = esMovil.matches ? [f.g >= 1 ? f.g + 'º' : f.g === 0 ? 'Tú' : 'Hijos', ''] : rotuloFila(f.g); return `<div class="b${((f.g % 2) + 2) % 2}"><b>${esc(a)}</b>${b ? `<span>${esc(b)}</span>` : ''}</div>`; }).join('');
   $('#desplegar').disabled = estado.plegados.size === 0;
   $('#recoger').disabled = !!(estado.raiz && !P.get(estado.raiz).sosa);
@@ -826,21 +1000,39 @@ function aplicar(suave) {
     e.style.top = (tf.y + f.y0 * tf.k) + 'px'; e.style.height = alto + 'px';
     e.className = e.className.replace(/ (baja|nada)/g, '') + (alto < 10 ? ' nada' : alto < 36 ? ' baja' : '');
   }
+  avisoArriba();
+}
+function avisoArriba() {
+  let e = document.getElementById('arriba');
+  if (!e) { e = document.createElement('button'); e.id = 'arriba'; e.type = 'button';
+    e.style.cssText = 'position:absolute;left:50%;transform:translateX(-50%);top:10px;z-index:3;padding:5px 14px;border-radius:14px;border:1px solid var(--raya);background:var(--panel);color:var(--tinta);font:inherit;font-size:13px;cursor:pointer;box-shadow:var(--sombra)';
+    e.addEventListener('click', () => { tf.y += area().h * 0.6; aplicar(true); });
+    lienzo.parentElement.appendChild(e); }
+  const a = area(), fuera = enMovil() ? [] : filas.filter(f => tf.y + f.y1 * tf.k < a.y + 4);
+  if (!fuera.length) { e.hidden = true; return; }
+  const top = fuera.reduce((x, f) => f.y0 < x.y0 ? f : x), r = rotuloFila(top.g);
+  e.textContent = `▲ ${fuera.length} ${fuera.length > 1 ? 'generaciones' : 'generación'} más arriba · hasta ${r[0].toLowerCase()}`;
+  e.hidden = false;
 }
 function area() {
   const r = lienzo.getBoundingClientRect(), fx = franja.offsetWidth, a = { x: fx, y: 8, w: r.width - fx, h: r.height - 8 - 60 };
-  if (typeof panel !== 'undefined' && !panel.hidden) {
-    const pr = panel.getBoundingClientRect();
-    if (pr.width < r.width * 0.8) { a.x = pr.right - r.left; a.w = r.width - a.x; } else a.h = Math.max(120, pr.top - r.top - a.y);
-  }
-  if (!ficha.hidden) {
-    const f = ficha.getBoundingClientRect();
-    if (f.width > r.width * 0.8) a.h = Math.max(120, f.top - r.top - a.y); else a.w = Math.max(160, f.left - r.left - a.x);
-  }
+  const quita = el => {
+    const b = el.getBoundingClientRect();
+    if (b.width > r.width * 0.8) { a.h = Math.max(120, b.top - r.top - a.y); return; }
+    if (b.left - r.left < r.width / 2) { const x = b.right - r.left; a.w = Math.max(160, a.w - (x - a.x)); a.x = x; }
+    else a.w = Math.max(160, b.left - r.left - a.x);
+  };
+  if (typeof panel !== 'undefined' && !panel.hidden) quita(panel);
+  if (!ficha.hidden) quita(ficha);
   return a;
 }
 function encajar(suave, todo) {
   if (enMovil() || !ultimo) return;
+  if (raicesAuto() && !auto.off) {
+    auto.foco = []; auto.manual.clear(); auto.ret.clear(); auto.desc = todo ? 99 : 0;
+    auto.nGen = todo ? 99 : null; { const s = plegadoAuto(); if (s) estado.plegados = s; } auto.nGen = auto.filas;
+    pintar();
+  }
   // Por defecto no se aleja más de lo que deja leer las cajas (que no cambian con el zoom): si el árbol no cabe,
   // se ve la parte de abajo, centrada en la persona de referencia, y se recorre. Con «todo», el árbol entero.
   const L = ultimo, a = area(), m = 30, bw = L.maxx - L.minx, bh = L.maxy - L.miny;
@@ -852,8 +1044,8 @@ function encajar(suave, todo) {
     const c = r && L.cajas.find(x => x.id === r.id); if (c) cx = Math.max(L.minx + (a.w / 2 - m) / tf.k, Math.min(L.maxx - (a.w / 2 - m) / tf.k, c.cx));
   }
   tf.x = a.x + a.w / 2 - cx * tf.k;
-  tf.y = bh * tf.k > a.h - 2 * m ? a.y + a.h - m - L.maxy * tf.k : a.y + (a.h - bh * tf.k) / 2 - L.miny * tf.k;
-  encajado = { k: tf.k, x: tf.x, y: tf.y, todo: !!todo };
+  tf.y = (bh * tf.k > a.h - 2 * m || (estado.raiz && !todo)) ? a.y + a.h - m - L.maxy * tf.k : a.y + (a.h - bh * tf.k) / 2 - L.miny * tf.k;
+  encajado = { k: tf.k, x: tf.x, y: tf.y, todo: !!todo }; auto.kE = auto.kPrev = tf.k; auto.rep = { ...tf };
   aplicar(suave);
 }
 let encajado = null;
@@ -865,8 +1057,11 @@ function centrar(id) {
   aplicar(true);
 }
 function zoom(f, px, py) {
-  const k = Math.max(0.05, Math.min(3, tf.k * f));
+
+  const k = Math.max(raicesAuto() && !auto.off ? Math.min(auto.kE * 0.6, tf.k) : 0.05, Math.min(3, tf.k * f));
   tf.x = px - (px - tf.x) * (k / tf.k); tf.y = py - (py - tf.y) * (k / tf.k); tf.k = k;
+  if (raicesAuto() && !auto.off) cenir(ultimo);
+  clearTimeout(auto.t); auto.t = setTimeout(() => trasZoom(px, py), 60);
 }
 
 // ---------- parentesco, en términos de familia ----------
@@ -912,6 +1107,7 @@ function dibujable(id, vista) {
 }
 function enPantalla(id) {
   if (!estado.raiz) return dibujable(id, estado.vista);
+  { const r0 = P.get(estado.raiz), p0 = P.get(id); if (r0 && !r0.sosa && deCasa(r0)) return !!p0 && (id === r0.id || p0.sosa >= 2); }
   const r = P.get(estado.raiz), p = P.get(id); if (!p) return false;
   if (!r.sosa) return cIds([r.id]).has(id);
   const R = rama(r.sosa);
@@ -951,6 +1147,7 @@ function irA(id) {
     else if (CRI.has(id) && !movilIds.has(id) && elegible(id)) verArbolDe(id, false);
     estado.sel = id; estado.ancla = null; pintar(); abrirFicha(id); return;
   }
+  if (ficha.hidden) auto.vistaFicha = { x: tf.x, y: tf.y, k: tf.k, raiz: estado.raiz, vista: estado.vista };
   let ancla = id;
   if (!enPantalla(id)) {
     if (estado.raiz) { estado.raiz = null; contexto(); historial(); }
@@ -966,6 +1163,10 @@ function irA(id) {
 }
 
 // ---------- doble clic: el árbol de una persona ----------
+// navegable: cualquier antepasado directo, tenga o no a nadie por encima (se le muestra a él solo)
+// «de casa»: el titular y sus hermanos; sus antepasados son los del titular
+function deCasa(p) { const yo = BYSOSA.get(1); return !!p && !!yo && p.sosa === 1; }
+function navegable(id) { const p = P.get(id); return !!p && !oculta(p) && ((p.sosa >= 1) || deCasa(p) || elegible(id)); }
 function elegible(id) {
   const p = P.get(id); if (!p || oculta(p)) return false;
   if (p.sosa) return p.sosa >= 2 && (BYSOSA.has(2 * p.sosa) || BYSOSA.has(2 * p.sosa + 1) || !!(p.remite && p.remite.ids && p.remite.ids.length === 2));
@@ -1004,18 +1205,58 @@ function aPersona(id) {
   verArbolDe(id, false);
 }
 function verArbolDe(id, conFicha) {
-  if (!elegible(id)) return;
+  if (!navegable(id)) return;
   guardarVista();
   if (!estado.raiz) estado.plegadosAntes = new Set(estado.plegados);
-  estado.raiz = id; estado.plegados = new Set();
+  estado.raiz = id; estado.plegados = new Set(); auto.off = false;
   if (!conFicha) { ficha.hidden = true; estado.sel = estado.ancla = null; } else { estado.sel = id; estado.ancla = null; }
-  contexto(); pintar(); encajar(true); historial();
+const c0 = ultimo && ultimo.cajas.find(c => c.id === id), t0 = lienzo.getBoundingClientRect().top;
+  const s0 = c0 && { x: tf.x + c0.cx * tf.k, y: tf.y + c0.y * tf.k, k: tf.k };
+  contexto(); pintar(); encajar(false);
+  // movimiento continuo: la persona elegida sale de donde estaba y se desliza hasta abajo; el resto aparece alrededor
+  const c1 = ultimo.cajas.find(c => c.id === id);
+  if (s0 && c1 && !enMovil() && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const fin = { ...tf }; s0.y -= lienzo.getBoundingClientRect().top - t0;
+    tf = { k: s0.k, x: s0.x - c1.cx * s0.k, y: s0.y - c1.y * s0.k }; aplicar(false);
+    const otros = [...mundo.children].filter(e => !(e.classList.contains('mv') && e.querySelector(`[data-id="${id}"]`)) && !e.classList.contains('banda'));
+    otros.forEach(e => { e.style.opacity = 0; });
+    mundo.getBoundingClientRect();
+    requestAnimationFrame(() => {
+      mundo.style.transition = 'transform .5s cubic-bezier(.3,.1,.2,1)'; tf = fin; aplicar(false);
+      otros.forEach(e => { e.style.transition = 'opacity .35s ease .22s'; e.style.opacity = ''; });
+      setTimeout(() => { mundo.style.transition = ''; }, 560);
+    });
+  }
+  historial();
+}
+// salida por zoom−: se pasa al árbol completo SIN cambiar la escala; lo que se veía se queda y el resto aparece alrededor
+const ajusteK = L => { const a = area(); return Math.min(1.2, (a.w - 48) / (L.maxx - L.minx), (a.h - 48) / (L.maxy - L.miny)); };
+function pasoAtras(px, py) {
+  if (!raicesAuto()) return;
+  let cambia = false; const antes = auto.filas;
+  auto.nGen = (auto.nGen || 0) + 1; plegadoAuto(); cambia = auto.filas > antes; auto.nGen = auto.filas;
+  if (estado.raiz) { const r = P.get(estado.raiz), tot = r && r.sosa ? gen(r.sosa) : 0; if (auto.desc < tot) { auto.desc++; cambia = true; } }
+  if (!cambia) { if (estado.raiz) return salirPorZoom(); if (auto.rep) { tf = { ...auto.rep }; aplicar(true); } return; }
+  reajustar(px, py, true);
+  requestAnimationFrame(() => { tf.k = ajusteK(ultimo); cenir(ultimo); aplicar(true); auto.kE = auto.kPrev = tf.k; auto.rep = { ...tf }; });
+}
+function salirPorZoom() {
+  if (estado.vista !== 'todo') return salirDeArbol();
+  const f0 = fotoPant(), era = estado.raiz, k = tf.k;
+  estado.raiz = null; estado.plegados = new Set([...(estado.plegadosAntes || [])].filter(c => c[0] !== 'a'));
+  ficha.hidden = true; estado.sel = estado.ancla = null;
+  auto.foco = []; auto.manual.clear(); auto.ret.clear(); auto.desc = 0; auto.off = false;
+  contexto(); tf.k = k;
+  auto.nGen = cerradasPara([2, 3], (area().w - 40) / k).filas;
+  const s = plegadoAuto(); if (s) estado.plegados = s;
+  pintar(); tf.k = ajusteK(ultimo); cenir(ultimo); auto.kE = auto.kPrev = tf.k; auto.rep = { ...tf }; aplicar(false); encajado = null; deslizar(f0, era); historial();
 }
 function salirDeArbol() {
   if (!estado.raiz) return;
+  const f0 = fotoPant(), era = estado.raiz;
   estado.raiz = null; estado.plegados = estado.plegadosAntes || new Set();
   if (estado.sel && !dibujable(estado.sel, estado.vista)) { ficha.hidden = true; estado.sel = estado.ancla = null; }
-  contexto(); pintar(); encajar(true); historial();
+  contexto(); pintar(); encajar(false); deslizar(f0, era); historial();
 }
 function volverAtras() { if (nivel() > 0) history.back(); else salirDeArbol(); }
 $('#contexto').addEventListener('click', e => {
@@ -1153,9 +1394,18 @@ function abrirFicha(id, mismo) {
   if (!mismo) { marcarFicha(); estado.resaltar = null; }
   if (mismo) ficha.querySelector('.cuerpo').scrollTop = arriba;
 }
+// Escape sin nada abierto, en la vista de una persona: vuelve a la vista anterior
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' || enMovil() || !estado.raiz || !ficha.hidden || !panel.hidden || !ley.hidden) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement || {}).tagName || '')) return;
+  e.stopPropagation(); volverAtras();
+}, true);
 function cerrarFicha() {
   if (ficha.hidden) return;
-  const id = estado.sel; ficha.hidden = true; estado.sel = estado.ancla = null; pintar(); aplicar(false);
+  const id = estado.sel; ficha.hidden = true; estado.sel = estado.ancla = null; pintar();
+  // al cerrar la ficha, el árbol vuelve a donde estaba antes de abrirla
+  const v = auto.vistaFicha; auto.vistaFicha = null;
+  if (v && v.raiz === estado.raiz && v.vista === estado.vista && !enMovil()) { tf.x = v.x; tf.y = v.y; tf.k = v.k; aplicar(true); } else aplicar(false);
   const g = id && mundo.querySelector(`[data-id="${id}"]`); if (g && document.activeElement === document.body) g.focus({ preventScroll: true });
 }
 ficha.addEventListener('click', e => {
@@ -1171,6 +1421,8 @@ ficha.addEventListener('toggle', e => { const d = e.target; if (d.dataset && d.d
 function alternar(clave, de) {
   const antes = ultimo.cajas.find(c => c.id === de);
   if (estado.plegados.has(clave)) estado.plegados.delete(clave); else estado.plegados.add(clave);
+  if (clave[0] === 'a') auto.manual.set(+clave.slice(1), estado.plegados.has(clave));
+  auto.antes = new Map(ultimo.cajas.map(c => [claveCaja(c), c])); auto.animar = true; { const L2 = componer(), n2 = L2.cajas.find(c => c.id === de); auto.dtf = antes && n2 ? { x: antes.cx - n2.cx, y: antes.y - n2.y } : { x: 0, y: 0 }; }
   pintar();
   const ahora = ultimo.cajas.find(c => c.id === de);
   if (antes && ahora) { tf.x += (antes.cx - ahora.cx) * tf.k; tf.y += (antes.y - ahora.y) * tf.k; }
@@ -1189,8 +1441,8 @@ function todasLasClaves() {
   if (!r) for (const h of DATA.personas) if (yo && h.padre === yo.padre && h.madre === yo.madre && DATA.personas.some(p => p.padre === h.id || p.madre === h.id)) c.push('d' + h.id);
   return c;
 }
-$('#recoger').addEventListener('click', () => { estado.plegados = new Set(todasLasClaves()); pintar(); encajar(true); });
-$('#desplegar').addEventListener('click', () => { estado.plegados.clear(); pintar(); encajar(true); });
+$('#recoger').addEventListener('click', () => { auto.off = true; estado.plegados = new Set(todasLasClaves()); pintar(); encajar(true); });
+$('#desplegar').addEventListener('click', () => { auto.off = true; estado.plegados.clear(); pintar(); encajar(true); });
 
 // ---------- ratón, dedos y teclado ----------
 const dedos = new Map(); let gesto = null, espera = null;
@@ -1230,7 +1482,7 @@ function soltar(e) {
   if (e.type === 'pointerup' && g && g.tipo === 'mover' && !g.movido && g.destino && g.destino.closest) pulsar(g.destino);
 }
 lienzo.addEventListener('pointerup', soltar); lienzo.addEventListener('pointercancel', soltar);
-function pulsar(el) {
+function pulsarMovil(el) {
   const b = el.closest('[data-plegar]');
   if (b) { const x = ultimo.botones.find(t => t.clave === b.dataset.plegar); return alternar(b.dataset.plegar, x && x.de); }
   const c = el.closest('[data-id]'); if (!c) return;
@@ -1242,6 +1494,25 @@ function pulsar(el) {
   if (espera && espera.id === id) { clearTimeout(espera.t); espera = null; return verArbolDe(id, false); }
   if (espera) clearTimeout(espera.t);
   espera = { id, t: setTimeout(() => { espera = null; irA(id); }, 260) };
+}
+function pulsar(el) {
+  if (esMovil.matches) return pulsarMovil(el);   // el móvil conserva su manera de tocar
+  const b = el.closest('[data-plegar]');
+  if (b) { const x = ultimo.botones.find(t => t.clave === b.dataset.plegar); return alternar(b.dataset.plegar, x && x.de); }
+  const c = el.closest('[data-id]'); if (!c) return;
+  const id = c.dataset.id;
+  // en el móvil, con el árbol completo, un toque en un antepasado lleva a «ver por persona» desde él
+  if (esMovil.matches && !estado.porPersona && (elegible(id) || (P.get(id) || {}).sosa === 1)) { if (espera) { clearTimeout(espera.t); espera = null; } return aPersona(id); }
+  // un clic abre la ficha; dos clics seguidos dibujan el árbol de esa persona (la ficha espera un instante)
+  // UN clic navega: pone a esa persona abajo, con sus antepasados. DOS clics abren su ficha sin mover el árbol.
+  // Si no hay adónde navegar (ya es la persona central, o no tiene antepasados que mostrar), el clic abre la ficha.
+  let ir = null;
+  if (navegable(id) && estado.raiz !== id) ir = () => verArbolDe(id, false);
+  // el doble clic muestra y oculta: sobre la persona cuya ficha está abierta, la cierra y el árbol vuelve a donde estaba
+  if (espera) { const doble = espera.id === id; clearTimeout(espera.t); espera = null; if (doble) return (!ficha.hidden && estado.sel === id) ? cerrarFicha() : irA(id); }
+  // sin adónde navegar (tu generación, cónyuges, hijos, la persona central): uno o dos clics muestran u ocultan la ficha
+  if (!ir) ir = () => {};   // sin adónde navegar: un clic no hace nada; los detalles, siempre con doble clic
+  espera = { id, t: setTimeout(() => { espera = null; ir(); }, 240) };
 }
 lienzo.addEventListener('keydown', e => {
   if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -1260,7 +1531,7 @@ lienzo.addEventListener('wheel', e => {
 const alCentro = f => { const a = area(); zoom(f, a.x + a.w / 2, a.y + a.h / 2); aplicar(true); };
 $('#mas').addEventListener('click', () => alCentro(1.3));
 $('#menos').addEventListener('click', () => alCentro(1 / 1.3));
-$('#encajar').addEventListener('click', () => { const igual = encajado && !encajado.todo && Math.abs(encajado.k - tf.k) < 1e-6 && Math.abs(encajado.x - tf.x) < 1 && Math.abs(encajado.y - tf.y) < 1; encajar(true, igual); });
+$('#encajar').addEventListener('click', () => { auto.off = false; const igual = encajado && !encajado.todo && Math.abs(encajado.k - tf.k) < 1e-6 && Math.abs(encajado.x - tf.x) < 1 && Math.abs(encajado.y - tf.y) < 1; encajar(true, igual); });
 const btnLey = $('#btn-ley'), ley = $('#leyenda');
 btnLey.addEventListener('click', () => { ley.hidden = !ley.hidden; btnLey.setAttribute('aria-expanded', String(!ley.hidden)); });
 document.addEventListener('keydown', e => {
@@ -1787,6 +2058,7 @@ let antes = lienzo.getBoundingClientRect().width;
 window.addEventListener('resize', () => { const w = lienzo.getBoundingClientRect().width; if (Math.abs(w - antes) > 40) { antes = w; encajar(false); } else aplicar(false); });
 window.__arbol = { estado, componer, encajar, irA, verArbolDe, salirDeArbol, elegible, grado, get ultimo() { return ultimo; }, get tf() { return tf; } };   // para pruebas
 })();
+
 </script>
 <script>
 // ---------- solicitudes en curso (pestaña #solicitudes) ----------

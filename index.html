@@ -222,6 +222,8 @@ mark{background:var(--bg-mark,#FBE7A1);color:inherit;border-radius:2px;padding:0
 .pb-ayuda,.pb-nota,.pb-vacio{font-size:13px;color:var(--tinta2);margin:6px 0 10px}
 .pb-total{font-size:13px;color:var(--tinta2);margin:12px 0 0}
 .pt{display:block;font-size:11.5px;color:var(--tinta2);margin-top:3px}
+.pvar{font-style:normal;font-size:11px;color:var(--tinta2);border:1px solid var(--raya);border-radius:9px;padding:0 6px;margin-left:6px;vertical-align:1px}
+mark.var{background:none;border-bottom:2px dotted var(--ab6);color:inherit}
 .pb-mas{display:block;margin:6px 0 4px;padding:6px 12px;border:1px solid var(--raya);border-radius:16px;background:none;color:inherit;font:inherit;font-size:13px;cursor:pointer}
 .pb-mas:hover{background:var(--banda)}
 .pb-resumen{margin:12px 0 0;padding:8px 12px;border-radius:8px;background:var(--banda);font-size:13px;line-height:1.5}
@@ -1326,8 +1328,34 @@ function clasificar(w) {
   if (/^\d{1,6}$/.test(l)) return { tipo: 'num', n: +l, v: l };
   return { tipo: 'txt', v: l };
 }
+// variantes de grafía (05/12/2026): los escribientes escribían igual de muchas formas (Acisclos/Ascisclos, Ximénez/Jiménez,
+// Ysabel/Isabel, Vogas/Bogas). fon() reduce una palabra a su «sonido»; además, en palabras de 6 letras o más, se admite una letra de diferencia.
+function fon(w) {
+  return llano(w).replace(/[^a-z0-9ñ]/g, '')
+    .replace(/(?<!c)h/g, '').replace(/sc(?=[ei])/g, 'c').replace(/qu(?=[ei])/g, 'k').replace(/c(?=[ei])/g, 'z').replace(/c(?=[aou]|$|[^aeiouh])/g, 'k')
+    .replace(/ll/g, 'y').replace(/y(?![aeiou])/g, 'i').replace(/v/g, 'b').replace(/w/g, 'b').replace(/x/g, 'j').replace(/g(?=[ei])/g, 'j')
+    .replace(/z/g, 's').replace(/(.)\1+/g, '$1');   // seseo: z, ce, ci = s (Gómez / Gomes)
+}
+function dist1(a, b) {
+  // ¿se diferencian a y b en una letra como mucho (cambiada, sobrante o que falta)?
+  if (a === b) return true;
+  const la = a.length, lb = b.length; if (Math.abs(la - lb) > 1) return false;
+  let i = 0; while (i < la && i < lb && a[i] === b[i]) i++;
+  return la === lb ? a.slice(i + 1) === b.slice(i + 1) : la > lb ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+}
+function esVariante(palabra, ft) {
+  const fw = fon(palabra); if (!fw || !ft) return false;
+  return fw === ft || fw.startsWith(ft) || (ft.length >= 6 && dist1(fw, ft));
+}
+const PALABRA = /[A-Za-zÀ-ÿñÑ0-9]+/g;
+function variante(t, ft) {
+  // primera palabra del texto que es variante del término: [inicio, fin] o null
+  PALABRA.lastIndex = 0; let m;
+  while ((m = PALABRA.exec(t))) if (esVariante(m[0], ft)) return [m.index, m.index + m[0].length];
+  return null;
+}
 function coincide(tk, p, campos) {
-  // devuelve [etiqueta, texto, inicio, fin] del primer campo que contiene el término, o null
+  // devuelve [etiqueta, texto, inicio, fin(, 'var')] del primer campo que contiene el término (o una variante suya), o null
   if (tk.tipo === 'id') return p.id === tk.v ? ['Identificador', p.id, 0, p.id.length] : null;
   if (tk.tipo === 'num' && p.sosa === tk.n) return ['Número Sosa', String(p.sosa), 0, String(p.sosa).length];
   if (tk.tipo === 'num' && tk.v.length !== 4) return null;
@@ -1337,13 +1365,16 @@ function coincide(tk, p, campos) {
         const ok = tk.tipo === 'num' ? (x <= tk.n && tk.n <= y) : (y >= tk.a && x <= tk.b);
         if (ok) { const k = t.search(new RegExp('\\b' + x + '\\b')); return [et, t, k, k + 4]; }
       }
-    } else { const k = l.indexOf(tk.v); if (k >= 0) return [et, t, k, k + tk.v.length]; }
+    } else {
+      const k = l.indexOf(tk.v); if (k >= 0) return [et, t, k, k + tk.v.length];
+      if (tk.tipo === 'txt' && tk.v.length >= 4) { const v = variante(t, tk.f || (tk.f = fon(tk.v))); if (v) return [et, t, v[0], v[1], 'var']; }
+    }
   }
   return null;
 }
-function trozo(t, i, j) {
+function trozo(t, i, j, cls) {
   const a = Math.max(0, i - 70), b = Math.min(t.length, j + 90);
-  return (a ? '…' : '') + esc(t.slice(a, i)) + '<mark>' + esc(t.slice(i, j)) + '</mark>' + esc(t.slice(j, b)) + (b < t.length ? '…' : '');
+  return (a ? '…' : '') + esc(t.slice(a, i)) + (cls ? '<mark class="var">' : '<mark>') + esc(t.slice(i, j)) + '</mark>' + esc(t.slice(j, b)) + (b < t.length ? '…' : '');
 }
 // rama a la que pertenece una persona: la de su número Sosa, la de quien la crió o la de su familiar más cercano
 function ramaDe(p) {
@@ -1382,12 +1413,13 @@ function buscarTexto(q0) {
   const r = [];
   for (const [p, c] of CAMPOS) {
     if (oculta(p) || (DATA.sinVivos && p.vivo)) continue;
-    const m = []; let ok = true, g = 0, pts = 0;
+    const m = []; let ok = true, g = 0, pts = 0, varia = false;
     for (const tk of tks) {
       const x = coincide(tk, p, c); if (!x) { ok = false; break; }
       m.push(x); g = Math.max(g, grupoDe(x[0]));
       // la mejor calidad del término en el campo elegido
-      if (tk.tipo === 'txt' || tk.tipo === 'frase') { const l = llano(x[1]); let k = l.indexOf(tk.v), best = 0; while (k >= 0) { best = Math.max(best, calidad(l, k, tk.v.length)); k = l.indexOf(tk.v, k + 1); } pts += best; }
+      if (x[4] === 'var') { pts += 0.5; varia = true; }
+      else if (tk.tipo === 'txt' || tk.tipo === 'frase') { const l = llano(x[1]); let k = l.indexOf(tk.v), best = 0; while (k >= 0) { best = Math.max(best, calidad(l, k, tk.v.length)); k = l.indexOf(tk.v, k + 1); } pts += best; }
       else pts += 3;
     }
     if (!ok) continue;
@@ -1397,7 +1429,7 @@ function buscarTexto(q0) {
       const gi = grupoDe(et); if (gi === g) continue;
       if (pb.terminos.some(t => l.includes(t))) tam.set(gi, (tam.get(gi) || 0) + 1);
     }
-    r.push({ p, m, g, pts, tam });
+    r.push({ p, m, g, pts, tam, varia });
   }
   return r.sort((a, b) => (a.g - b.g) || (b.pts - a.pts) || ordenar(a, b));
 }
@@ -1482,8 +1514,12 @@ function filtrosHTML() {
     '<span class="sep"></span>' + b('fh', '1', 'Solo hipótesis', pb.soloHip) + '</div>';
 }
 // marca en un texto las palabras buscadas (sin tener en cuenta tildes ni mayúsculas)
-function marcarTexto(t) {
+function marcarTexto(t, x) {
   const ch = [...t], l = ch.map(c => llano(c));
+  // palabras del nombre que son variante de lo buscado
+  if (x && x.varia) { const fts = pb.terminos.filter(w => w.length >= 4).map(fon); let m; PALABRA.lastIndex = 0; const zonas = [];
+    while ((m = PALABRA.exec(t))) if (fts.some(f => esVariante(m[0], f))) zonas.push([m.index, m.index + m[0].length]);
+    if (zonas.length) { let o = '', j = 0; for (const [a, b] of zonas) { o += marcarTexto(t.slice(j, a)) + '<mark class="var">' + esc(t.slice(a, b)) + '</mark>'; j = b; } return o + marcarTexto(t.slice(j)); } }
   if (!pb.terminos.length || l.some(x => x.length !== 1)) return esc(t);
   const L = l.join(''), on = new Array(ch.length).fill(false);
   for (const w of pb.terminos) { if (!w) continue; let k = L.indexOf(w); while (k >= 0) { for (let j = k; j < k + w.length; j++) on[j] = true; k = L.indexOf(w, k + 1); } }
@@ -1493,7 +1529,7 @@ function marcarTexto(t) {
 }
 function filaRes(x, i, extra) {
   const p = x.p, par = parentesco(p).filter(Boolean).join(' · ');
-  return `<li role="option" id="pr${i}" data-i="${i}" aria-selected="${i === pb.cursor}" class="${p.hip ? 'hip' : ''}"><span class="pn"><span>${x.g === 0 ? marcarTexto(nombreCompleto(p)) : esc(nombreCompleto(p))}</span>${p.sosa ? `<i>${p.sosa}</i>` : ''}</span>` +
+  return `<li role="option" id="pr${i}" data-i="${i}" aria-selected="${i === pb.cursor}" class="${p.hip ? 'hip' : ''}"><span class="pn"><span>${x.g === 0 ? marcarTexto(nombreCompleto(p), x) : esc(nombreCompleto(p))}${x.varia ? '<em class="pvar">variante</em>' : ''}</span>${p.sosa ? `<i>${p.sosa}</i>` : ''}</span>` +
     (par ? `<span class="pp">${esc(par)}</span>` : '') + (extra || '') + '</li>';
 }
 function lista(titulo, arr, extra) {
@@ -1533,7 +1569,7 @@ function resumenBusq(q0, r) {
     h.push(`<b>${esc(lug)}</b>: lugar de ${n} personas · <button type="button" class="pb-enlace" data-vivian="${esc(lug)}">Quién vivía allí en un año</button>`); }
   return h.length ? '<div class="pb-resumen">' + h.map(x => `<p>${x}</p>`).join('') + '</div>' : '';
 }
-const extraM = x => x.m.filter(m => m[0] !== 'Nombre').slice(0, 2).map(m => `<span class="pm"><b>${esc(m[0])}</b> ${trozo(m[1], m[2], m[3])}</span>`).join('');
+const extraM = x => x.m.filter(m => m[0] !== 'Nombre').slice(0, 2).map(m => `<span class="pm"><b>${esc(m[0])}</b> ${trozo(m[1], m[2], m[3], m[4])}</span>`).join('');
 function pintarPanel() {
   pb.res = []; pb.cursor = -1;
   const q0 = q.value.trim(), h = [];
